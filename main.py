@@ -14,18 +14,17 @@ clock = pygame.time.Clock()
 BASE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(BASE, "assets")
 
-try: #barbie ahh font
+try:  # barbie ahh font
     FONT = pygame.font.Font(os.path.join(ASSETS, "Schoolbell-Regular.ttf"), 36)
     BIG = pygame.font.Font(os.path.join(ASSETS, "Schoolbell-Regular.ttf"), 88)
     SMALL = pygame.font.Font(os.path.join(ASSETS, "Schoolbell-Regular.ttf"), 25)
 
-  
+
 except pygame.error:
     FONT = pygame.font.Font(None, 34)
     BIG = pygame.font.Font(None, 82)
     SMALL = pygame.font.Font(None, 22)
 
-  
 
 BG = (15, 17, 24)
 WHITE = (240, 240, 230)
@@ -36,7 +35,7 @@ RED = (255, 90, 110)
 def load_image(name):
     try:
         return pygame.image.load(os.path.join(ASSETS, name)).convert_alpha()
-      
+
     except (pygame.error, FileNotFoundError):
         print("Missing asset:", name)
         return None
@@ -97,7 +96,7 @@ def draw_background():
         shade = pygame.Surface((W, H), pygame.SRCALPHA)
         shade.fill((8, 13, 18, 75))
         screen.blit(shade, (0, 0))
-      
+
     else:
         screen.fill(BG)
 
@@ -192,7 +191,6 @@ def draw_pipe(pipe):
         pygame.draw.rect(screen, (35, 160, 65), bottom_rect)
         pygame.draw.rect(screen, (100, 255, 110), top_rect, 4)
         pygame.draw.rect(screen, (100, 255, 110), bottom_rect, 4)
-      
 
     pygame.draw.line(screen, (100, 180, 160), (x + 15, center), (x + PIPE_W - 15, center), 2)
 
@@ -267,33 +265,31 @@ def update_bird(dt):
     global bird_y, bird_velocity, bird_target_y
     global bird_decision_timer, bird_pause_timer
 
-
-  
     global bird_phase
 
     bird_phase += dt
     bird_decision_timer -= dt
     bird_pause_timer = max(0, bird_pause_timer - dt)
 
-    # 
+    #
     if bird_decision_timer <= 0:
         mood = random.random()
 
         if mood < 0.17:
-            
+
             bird_target_y = random.choice([random.uniform(95, 160), random.uniform(H - 160, H - 95)])
 
         elif mood < 0.32:
-        
+
             bird_target_y = bird_y + random.uniform(-35, 35)
             bird_pause_timer = random.uniform(0.1, 0.25)
 
         elif mood < 0.48:
-            
+
             bird_target_y = bird_y + random.uniform(-175, 175)
 
         else:
-            
+
             bird_target_y = bird_y + random.uniform(-115, 115)
 
         bird_target_y = max(90, min(H - 90, bird_target_y))
