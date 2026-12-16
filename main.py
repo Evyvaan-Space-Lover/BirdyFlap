@@ -8,15 +8,24 @@ pygame.init()
 
 W, H = 960, 600
 screen = pygame.display.set_mode((W, H))
-pygame.display.set_caption("birb")
-
+pygame.display.set_caption("birby flap")
 clock = pygame.time.Clock()
+
 BASE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(BASE, "assets")
 
-FONT = pygame.font.Font(None, 34)
-BIG = pygame.font.Font(None, 82)
-SMALL = pygame.font.Font(None, 22)
+try: #barbie ahh font
+    FONT = pygame.font.Font(os.path.join(ASSETS, "Schoolbell-Regular.ttf"), 36)
+    BIG = pygame.font.Font(os.path.join(ASSETS, "Schoolbell-Regular.ttf"), 88)
+    SMALL = pygame.font.Font(os.path.join(ASSETS, "Schoolbell-Regular.ttf"), 25)
+
+  
+except pygame.error:
+    FONT = pygame.font.Font(None, 34)
+    BIG = pygame.font.Font(None, 82)
+    SMALL = pygame.font.Font(None, 22)
+
+  
 
 BG = (15, 17, 24)
 WHITE = (240, 240, 230)
@@ -24,45 +33,57 @@ CYAN = (90, 245, 220)
 RED = (255, 90, 110)
 
 
-# ASSets
 def load_image(name):
-    path = os.path.join(ASSETS, name)
     try:
-        return pygame.image.load(path).convert_alpha()
+        return pygame.image.load(os.path.join(ASSETS, name)).convert_alpha()
+      
     except (pygame.error, FileNotFoundError):
-        print("Missing asset:", path)
+        print("Missing asset:", name)
         return None
 
 
-steven_img = load_image("Peter.png")
+peter_img = load_image("Peter.png")
 pipe_img = load_image("Pipey.png")
-
 
 try:
     background_img = pygame.image.load(os.path.join(ASSETS, "background.jpg")).convert()
+    background_img = pygame.transform.smoothscale(background_img, (W, H))
 except (pygame.error, FileNotFoundError):
     background_img = None
 
-if steven_img:
-    steven_img = pygame.transform.smoothscale(steven_img, (76, 76))
+if peter_img:
+    peter_img = pygame.transform.smoothscale(peter_img, (76, 76))
+
+if pipe_img:
+    pipe_top_img = pygame.transform.flip(pipe_img, False, True)
+else:
+    pipe_top_img = None
 
 PIPE_W = 82
-PIPE_SPEED = 240
-START_GAP = 195
+PIPE_SPEED = 185
+PIPE_GAP = 250
 BIRD_X = 220
-
+BIRD_SIZE = 19
 
 state = "menu"
 score = 0
 best = 0
 elapsed = 0
+
 bird_y = H / 2
+bird_velocity = 0.0
+bird_target_y = H / 2
+bird_decision_timer = 0
+bird_pause_timer = 0
 bird_phase = 0
+bird_twitch = 0
+bird_twitch_timer = 0
+
 spawn_timer = 0
 pipes = []
-selected = None
-pointer_y = None
-bg_offset = 0
+
+dragging = False
+drag_y = H / 2
 
 
 def draw_text(value, font, color, pos):
@@ -71,59 +92,81 @@ def draw_text(value, font, color, pos):
 
 
 def draw_background():
-    global bg_offset
-
     if background_img:
-        image = pygame.transform.smoothscale(background_img, (W + 80, H))
-
-        bg_offset = (bg_offset + 9 / 60) % 80
-        screen.blit(image, (-int(bg_offset), 0))
-        screen.blit(image, (W - int(bg_offset), 0))
-
+        screen.blit(background_img, (0, 0))
         shade = pygame.Surface((W, H), pygame.SRCALPHA)
-        shade.fill((8, 13, 18, 85))
+        shade.fill((8, 13, 18, 75))
         screen.blit(shade, (0, 0))
-
+      
     else:
         screen.fill(BG)
+
         for x in range(0, W, 48):
             pygame.draw.line(screen, (30, 38, 45), (x, 0), (x, H))
+
         for y in range(0, H, 48):
             pygame.draw.line(screen, (30, 38, 45), (0, y), (W, y))
 
-    # Film grain
-    for _ in range(35):
-        x = random.randrange(W)
-        y = random.randrange(H)
-        pygame.draw.circle(screen, (150, 160, 150), (x, y), 1)
-
 
 def make_pipe(x):
-    gap = max(145, START_GAP - elapsed * 0.9)
-    margin = 90 + gap / 2
-    center = random.uniform(margin, H - margin)
+    gap = max(215, PIPE_GAP - elapsed * 0.35)
 
-    return {"x": float(x), "center": center, "gap": gap, "scored": False}
+    speed = PIPE_SPEED + min(45, elapsed * 1.2)
+    arrival = max(0, (x - BIRD_X) / speed)
+
+    # the pipe knows where peter is by knowing where it isnt
+    predicted = bird_y + bird_velocity * arrival * 0.55
+    predicted = max(100, min(H - 100, predicted))
+
+    center = predicted + random.uniform(-35, 35)
+    margin = 55 + gap / 2
+    center = max(margin, min(H - margin, center))
+
+    return {"x": float(x), "center": center, "target": None, "gap": gap, "scored": False}
 
 
 def reset():
-    global pipes, score, elapsed, bird_y, bird_phase
-    global spawn_timer, selected, bg_offset
+    global pipes, score, elapsed
+    global bird_y, bird_velocity, bird_target_y
+    global bird_decision_timer, bird_pause_timer
+    global bird_phase, bird_twitch, bird_twitch_timer
+    global spawn_timer, dragging, drag_y
 
-    pipes = [make_pipe(W + 180)]
+    pipes = []
     score = 0
     elapsed = 0
+
     bird_y = H / 2
+    bird_velocity = 0
+    bird_target_y = H / 2
+    bird_decision_timer = 0
+    bird_pause_timer = 0
     bird_phase = 0
+    bird_twitch = 0
+    bird_twitch_timer = 0
+
     spawn_timer = 0
-    selected = None
-    bg_offset = 0
+    dragging = False
+    drag_y = H / 2
+
+    pipes.append(make_pipe(W + 180))
 
 
 def start():
     global state
     reset()
     state = "playing"
+
+
+def next_pipe():
+    upcoming = [p for p in pipes if p["x"] + PIPE_W > BIRD_X + 15]
+
+    return min(upcoming, key=lambda p: p["x"]) if upcoming else None
+
+
+def move_gap(pipe, y):
+    margin = 55 + pipe["gap"] / 2
+    pipe["target"] = max(margin, min(H - margin, y))
 
 
 def draw_pipe(pipe):
@@ -139,128 +182,173 @@ def draw_pipe(pipe):
     bottom_rect = pygame.Rect(x, bottom_y, PIPE_W, bottom_h)
 
     if pipe_img:
-        # The pipes cap must face the opening
-        top = pygame.transform.flip(pipe_img, False, True)
-        top = pygame.transform.smoothscale(top, (PIPE_W, top_h))
-
+        top = pygame.transform.smoothscale(pipe_top_img, (PIPE_W, top_h))
         bottom = pygame.transform.smoothscale(pipe_img, (PIPE_W, bottom_h))
 
         screen.blit(top, top_rect)
         screen.blit(bottom, bottom_rect)
-
     else:
         pygame.draw.rect(screen, (35, 160, 65), top_rect)
         pygame.draw.rect(screen, (35, 160, 65), bottom_rect)
         pygame.draw.rect(screen, (100, 255, 110), top_rect, 4)
         pygame.draw.rect(screen, (100, 255, 110), bottom_rect, 4)
+      
 
-    # Pipe gap highlight cuz c
-    pygame.draw.line(screen, CYAN, (x, center - gap // 2), (x + PIPE_W, center - gap // 2), 2)
-
-    pygame.draw.line(screen, CYAN, (x, center + gap // 2), (x + PIPE_W, center + gap // 2), 2)
+    pygame.draw.line(screen, (100, 180, 160), (x + 15, center), (x + PIPE_W - 15, center), 2)
 
 
-def draw_steven():
-    global bird_phase
+def draw_peter():
+    global bird_twitch, bird_twitch_timer
 
-    bob = math.sin(bird_phase * 8) * 5
+    bird_twitch_timer -= clock.get_time() / 1000
 
-    # s q u a s h
-    width = int(76 * (1 + math.sin(bird_phase * 12) * 0.055))
-    height = int(76 * (1 - math.sin(bird_phase * 12) * 0.035))
+    if bird_twitch_timer <= 0:
+        bird_twitch = random.uniform(-8, 8)
+        bird_twitch_timer = random.uniform(0.1, 0.35)
 
-    if steven_img:
-        sprite = pygame.transform.smoothscale(steven_img, (width, height))
+    angle = max(-28, min(28, -bird_velocity * 0.11))
+    angle += bird_twitch
 
-        angle = math.sin(bird_phase * 5) * 11
+    if peter_img:
+        width = int(76 * (1 + math.sin(bird_phase * 12) * 0.04))
+        height = int(76 * (1 - math.sin(bird_phase * 12) * 0.025))
+
+        sprite = pygame.transform.smoothscale(peter_img, (width, height))
+
         sprite = pygame.transform.rotate(sprite, angle)
 
-        rect = sprite.get_rect(center=(BIRD_X, int(bird_y + bob)))
+        rect = sprite.get_rect(center=(BIRD_X, int(bird_y)))
+
         screen.blit(sprite, rect)
-
     else:
-        pygame.draw.circle(screen, (255, 205, 80), (BIRD_X, int(bird_y + bob)), 20)
-
-    for i in range(3):
-        pygame.draw.circle(screen, (170, 190, 170), (BIRD_X - 30 - i * 10, int(bird_y + bob)), max(1, 4 - i))
-
-
-def move_selected(y):
-    if selected is None or selected >= len(pipes):
-        return
-
-    pipe = pipes[selected]
-    margin = 55 + pipe["gap"] / 2
-
-    pipe["center"] = max(margin, min(H - margin, y))
+        pygame.draw.circle(screen, (255, 205, 80), (BIRD_X, int(bird_y)), 20)
 
 
 def pointer_down(x, y):
-    global selected, state, pointer_y
+    global dragging, drag_y
 
     if state in ("menu", "over"):
         start()
         return
 
     if state == "playing":
-        pointer_y = y
+        dragging = True
+        drag_y = y
 
-        if not pipes:
-            return
-
-        closest = min(range(len(pipes)), key=lambda i: abs(pipes[i]["x"] + PIPE_W / 2 - x))
-
-        if abs(pipes[closest]["x"] + PIPE_W / 2 - x) < 180:
-            selected = closest
-            move_selected(y)
+        pipe = next_pipe()
+        if pipe:
+            move_gap(pipe, drag_y)
 
 
 def pointer_move(x, y):
-    global pointer_y
+    global drag_y
 
-    if state == "playing" and selected is not None:
-        pointer_y = y
-        move_selected(y)
+    if state == "playing" and dragging:
+        drag_y = y
 
 
 def pointer_up():
-    global selected, pointer_y
-    selected = None
-    pointer_y = None
+    global dragging
+    dragging = False
+
+    for pipe in pipes:
+        pipe["target"] = None
 
 
 def end_game():
-    global state, best, selected
+    global state, best, dragging
 
     state = "over"
     best = max(best, score)
-    selected = None
+    dragging = False
+
+
+def update_bird(dt):
+    global bird_y, bird_velocity, bird_target_y
+    global bird_decision_timer, bird_pause_timer
+
+
+  
+    global bird_phase
+
+    bird_phase += dt
+    bird_decision_timer -= dt
+    bird_pause_timer = max(0, bird_pause_timer - dt)
+
+    # 
+    if bird_decision_timer <= 0:
+        mood = random.random()
+
+        if mood < 0.17:
+            
+            bird_target_y = random.choice([random.uniform(95, 160), random.uniform(H - 160, H - 95)])
+
+        elif mood < 0.32:
+        
+            bird_target_y = bird_y + random.uniform(-35, 35)
+            bird_pause_timer = random.uniform(0.1, 0.25)
+
+        elif mood < 0.48:
+            
+            bird_target_y = bird_y + random.uniform(-175, 175)
+
+        else:
+            
+            bird_target_y = bird_y + random.uniform(-115, 115)
+
+        bird_target_y = max(90, min(H - 90, bird_target_y))
+
+        bird_decision_timer = random.uniform(0.35, 1.15)
+
+    if bird_pause_timer > 0:
+        bird_velocity *= max(0, 1 - dt * 7)
+    else:
+        acceleration = (bird_target_y - bird_y) * 4.5
+        acceleration -= bird_velocity * 2.6
+        bird_velocity += acceleration * dt
+
+    bird_velocity = max(-190, min(190, bird_velocity))
+
+    bird_y += bird_velocity * dt
+
+    if bird_y < 25:
+        bird_y = 25
+        bird_velocity = abs(bird_velocity) * 0.5
+
+    elif bird_y > H - 25:
+        bird_y = H - 25
+        bird_velocity = -abs(bird_velocity) * 0.5
 
 
 def update(dt):
-    global elapsed, bird_y, bird_phase
-    global spawn_timer, score
+    global elapsed, spawn_timer, score
 
     if state != "playing":
         return
 
     elapsed += dt
-    bird_phase += dt
+    update_bird(dt)
 
-    # government controlling the birbs system
-    bird_y = H / 2 + math.sin(elapsed * 1.65) * 90 + math.sin(elapsed * 0.55) * 35
+    speed = PIPE_SPEED + min(45, elapsed * 1.2)
 
-    speed = PIPE_SPEED + min(150, elapsed * 3)
+    if dragging:
+        pipe = next_pipe()
+        if pipe:
+            move_gap(pipe, drag_y)
 
     for pipe in pipes:
         pipe["x"] -= speed * dt
+
+        if pipe["target"] is not None:
+            difference = pipe["target"] - pipe["center"]
+            pipe["center"] += difference * min(1, dt * 5)
 
         if pipe["x"] + PIPE_W < BIRD_X and not pipe["scored"]:
             pipe["scored"] = True
             score += 1
 
     spawn_timer += dt
-    interval = max(1.35, 2.05 - elapsed * 0.006)
+    interval = max(2.35, 2.8 - elapsed * 0.002)
 
     if spawn_timer >= interval:
         spawn_timer = 0
@@ -268,17 +356,14 @@ def update(dt):
 
     pipes[:] = [p for p in pipes if p["x"] > -PIPE_W]
 
-    # collision kaboon
-    if bird_y - 25 < 0 or bird_y + 25 > H:
+    bird_rect = pygame.Rect(BIRD_X - BIRD_SIZE, int(bird_y) - BIRD_SIZE, BIRD_SIZE * 2, BIRD_SIZE * 2)
+
+    if bird_rect.top < 0 or bird_rect.bottom > H:
         end_game()
         return
 
-    # pipe
-    bird_rect = pygame.Rect(BIRD_X - 20, int(bird_y) - 20, 40, 40)
-
     for pipe in pipes:
-        if pipe["x"] < BIRD_X + 20 and pipe["x"] + PIPE_W > BIRD_X - 20:
-
+        if pipe["x"] < BIRD_X + BIRD_SIZE and pipe["x"] + PIPE_W > BIRD_X - BIRD_SIZE:
             top = pipe["center"] - pipe["gap"] / 2
             bottom = pipe["center"] + pipe["gap"] / 2
 
@@ -288,25 +373,25 @@ def update(dt):
 
 
 def draw_ui():
-    draw_text("Birby Flap", FONT, CYAN, (100, 28))
-    draw_text(f"scöre {score:03}", FONT, WHITE, (W - 140, 28))
-    draw_text(f"ßest {best:03}", SMALL, WHITE, (W - 140, 58))
+    draw_text("birby flap", FONT, CYAN, (105, 28))
+    draw_text(f"score {score:03}", FONT, WHITE, (W - 140, 28))
+    draw_text(f"best {best:03}", SMALL, WHITE, (W - 140, 58))
 
     if state == "playing":
-        draw_text("drag the pipes pwease", SMALL, WHITE, (W // 2, 30))
+        draw_text("HOLD + DRAG ANYWHERE TO MOVE THE NEXT GAP", SMALL, WHITE, (W // 2, H - 25))
 
 
 def draw():
     draw_background()
 
     if state == "menu":
-        draw_steven()
+        draw_peter()
 
         draw_text("birby flap", BIG, CYAN, (W // 2, 180))
         draw_text("peter is not yo fren", FONT, WHITE, (W // 2, 260))
-        draw_text("pipes are", FONT, WHITE, (W // 2, 305))
-        draw_text("CLICK / TAP to begin", FONT, CYAN, (W // 2, 410))
-        draw_text("drag the gaps between pipes to move em", SMALL, WHITE, (W // 2, 460))
+        draw_text("you control the pipes", FONT, WHITE, (W // 2, 305))
+        draw_text("CLICK / TAP TO BEGIN", FONT, CYAN, (W // 2, 410))
+        draw_text("hold and drag anywhere to move the gaps", SMALL, WHITE, (W // 2, 460))
 
         pygame.display.flip()
         return
@@ -314,12 +399,11 @@ def draw():
     for pipe in pipes:
         draw_pipe(pipe)
 
-    draw_steven()
+    draw_peter()
     draw_ui()
 
-    if selected is not None and selected < len(pipes):
-        pipe = pipes[selected]
-        pygame.draw.circle(screen, CYAN, (int(pipe["x"] + PIPE_W / 2), int(pipe["center"])), 10, 2)
+    if dragging:
+        pygame.draw.circle(screen, CYAN, (W - 35, 95), 8, 2)
 
     if state == "over":
         overlay = pygame.Surface((W, H), pygame.SRCALPHA)
@@ -329,12 +413,14 @@ def draw():
         draw_text("gone", BIG, RED, (W // 2, 230))
         draw_text(f"score: {score}", FONT, WHITE, (W // 2, 320))
         draw_text(f"PERSONAL BEST: {best}", SMALL, WHITE, (W // 2, 365))
-        draw_text("CLICK / TAP for a restarr", FONT, CYAN, (W // 2, 430))
+        draw_text("CLICK / TAP to restart", FONT, CYAN, (W // 2, 430))
 
     pygame.display.flip()
 
 
 async def main():
+    global dragging, drag_y
+
     running = True
 
     while running:
@@ -370,6 +456,18 @@ async def main():
                 if event.key in (pygame.K_RETURN, pygame.K_SPACE):
                     if state != "playing":
                         start()
+
+                elif event.key == pygame.K_UP:
+                    dragging = True
+                    drag_y = max(100, drag_y - 35)
+
+                elif event.key == pygame.K_DOWN:
+                    dragging = True
+                    drag_y = min(H - 100, drag_y + 35)
+
+            elif event.type == pygame.KEYUP:
+                if event.key in (pygame.K_UP, pygame.K_DOWN):
+                    pointer_up()
 
         update(dt)
         draw()
